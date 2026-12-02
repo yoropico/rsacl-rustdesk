@@ -48,9 +48,11 @@ pub fn base_url() -> String {
         .to_owned()
 }
 
-/// A RustDesk ID as the server registers it: 9 or 10 digits, nothing else.
+/// A RustDesk ID as the server registers it: 1 to 10 digits, nothing else.
+/// A desktop ID is the MAC masked to 29 bits (0..536870911), so about one PC in
+/// five has 8 digits or fewer; requiring 9+ left those PCs stuck on "번호를 받는 중".
 pub fn valid_id(id: &str) -> bool {
-    (9..=10).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_digit())
+    (1..=10).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_digit())
 }
 
 pub fn request_body(key: &str, name: &str, rustdesk_id: &str) -> String {
@@ -212,7 +214,8 @@ mod tests {
         assert!(super::valid_id("123456789"));
         assert!(super::valid_id("1234567890"));
         assert!(!super::valid_id(""));
-        assert!(!super::valid_id("12345678"));
+        assert!(super::valid_id("47649390"));
+        assert!(super::valid_id("12345"));
         assert!(!super::valid_id("12345678901"));
         assert!(!super::valid_id("12 3456789"));
         assert!(!super::valid_id("abc123456"));
