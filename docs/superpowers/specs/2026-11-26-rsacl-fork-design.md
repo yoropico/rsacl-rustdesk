@@ -40,7 +40,7 @@ choices the brief left to the fork.
 
 - A start with no arguments of a copy that is not the installed one: one instance per session (named mutex
   `Local\rsacl-ra-employee-window`; a second start brings the first window forward and exits), then the worker
-  waits until the ID is registered (`status_num == 1`, 9–10 digits), sends `ra/request`, and watches the
+  waits until the ID is registered (`status_num == 1`, 1–10 digits; a 29-bit MAC-derived ID can be short), sends `ra/request`, and watches the
   authorised connections for the helper's name.
 - The installed copy (a helper's PC, installed with `--silent-install`) keeps RustDesk's own window.
 - 닫기, 지원 끝내기 and the window's close: the page calls `main_get_common("rsacl-quit")`, which withdraws
