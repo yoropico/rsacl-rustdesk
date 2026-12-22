@@ -94,7 +94,9 @@ pub const OVERRIDE_SETTINGS: &[(&str, &str)] = &[
     // No password: only the accept click lets a helper in.
     ("approve-mode", "click"),
     ("verification-method", "use-permanent-password"),
-    // Screen, keyboard and mouse, file transfer and clipboard only.
+    // Screen, keyboard and mouse, file transfer and clipboard only. A stored "full" or "view" access mode would
+    // outrank every enable-* below.
+    ("access-mode", "custom"),
     ("enable-keyboard", "Y"),
     ("enable-file-transfer", "Y"),
     ("enable-clipboard", "Y"),
@@ -133,11 +135,7 @@ pub const BUILTIN_SETTINGS: &[(&str, &str)] = &[
 pub const HARD_SETTINGS: &[(&str, &str)] = &[("disable-tcp-listen", "Y")];
 
 /// What the dealer edition sets differently, on top of the three lists above.
-const DEALER_OVERRIDE_SETTINGS: &[(&str, &str)] = &[
-    ("api-server", ""),
-    // A stored "full" or "view" would outrank every enable-* above.
-    ("access-mode", "custom"),
-];
+const DEALER_OVERRIDE_SETTINGS: &[(&str, &str)] = &[("api-server", "")];
 const DEALER_BUILTIN_SETTINGS: &[(&str, &str)] = &[
     // No API server at all: heartbeat, sysinfo and audits are not posted. An empty `api-server` alone makes
     // RustDesk derive `http://rd.rsautomation.co.kr:21114`. The rendezvous server ignores the flag.
@@ -165,11 +163,9 @@ fn apply_settings_for(edition: Edition) {
         Edition::Dealer => (DEALER_OVERRIDE_SETTINGS, DEALER_BUILTIN_SETTINGS, DEALER_HARD_SETTINGS),
     };
     // RustDesk reads a server and key out of the downloaded file's name, which the packer passes on in this
-    // variable. The dealer edition's name means nothing, so nobody can point our signed exe at another server.
+    // variable. Our file's name means nothing, so nobody can point our signed exe at another server.
     #[cfg(windows)]
-    if edition == Edition::Dealer {
-        std::env::set_var(crate::common::PORTABLE_APPNAME_RUNTIME_ENV_KEY, DEALER_EXE);
-    }
+    std::env::set_var(crate::common::PORTABLE_APPNAME_RUNTIME_ENV_KEY, "rsacl.exe");
     {
         let mut m = config::OVERWRITE_SETTINGS.write().unwrap();
         for (k, v) in OVERRIDE_SETTINGS.iter().chain(dealer_override) {
@@ -887,18 +883,42 @@ mod tests {
     }
 
     #[cfg(windows)]
-    #[test]
-    fn dealer_file_name_names_no_server() {
+    fn file_name_names_no_server(edition: Edition) {
         // The variable is set only while the settings lock is held: other tests read the API server through it.
-        let _settings = apply(Edition::Dealer);
+        let _settings = apply(edition);
         std::env::set_var(
             crate::common::PORTABLE_APPNAME_RUNTIME_ENV_KEY,
             "rsa-support-host=evil.example,key=abc,api=https://evil.example.exe",
         );
         assert!(crate::platform::windows::get_license_from_exe_name().is_ok());
-        apply_settings_for(Edition::Dealer);
+        apply_settings_for(edition);
         assert!(crate::platform::windows::get_license_from_exe_name().is_err());
         assert_eq!(Config::get_rendezvous_server(), "rd.rsautomation.co.kr:21116");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn dealer_file_name_names_no_server() {
+        file_name_names_no_server(Edition::Dealer);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn employee_file_name_names_no_server() {
+        file_name_names_no_server(Edition::Employee);
+    }
+
+    #[test]
+    fn employee_keeps_the_access_rules_over_a_stored_mode() {
+        let _settings = apply(Edition::Employee);
+        config::OVERWRITE_SETTINGS.write().unwrap().clear();
+        Config::set_option("access-mode".to_owned(), "full".to_owned());
+        assert_eq!(Config::get_option("access-mode"), "full");
+        apply_settings_for(Edition::Employee);
+        assert_eq!(Config::get_option("access-mode"), "custom");
+        assert_eq!(Config::get_option("enable-audio"), "N");
+        // Removes the stored value again.
+        Config::set_option("access-mode".to_owned(), String::new());
     }
 
     #[test]

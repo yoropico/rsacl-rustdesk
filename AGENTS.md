@@ -246,3 +246,7 @@ Then translate that source into the file's target language (infer the language f
 * New English-text keys use sentence case, not Title Case: `Use ID whitelisting`, **not** `Use ID Whitelisting`. Acronyms (ID, IP, 2FA…) stay uppercase. Legacy Title-Case keys (e.g. `Use IP Whitelisting`) stay as-is — do not rename them.
 * Since the key itself is the English display text, a sentence-case key usually needs **no** `en.rs` entry; add one only when the display text must differ from the key (e.g. `*_tip` keys).
 * Append each new key to `template.rs` (with `""`) and to every `src/lang/*.rs` file (translated, or `""` if unsure; always `""` for `it.rs`), at the end of the list.
+
+## RS fork (branch `rsacl`)
+
+* Run local tests that touch `hbb_common::config::Config` only with `HOME` set to a temporary directory: `Config::set_option` writes to the RustDesk config of the logged-in user, and on 2026-12-23 a test run removed a setting from the one in daily use.
