@@ -5,6 +5,9 @@ its plan `docs/superpowers/plans/2026-11-26-ra-one-exe.md` (Global Constraints, 
 `docs/superpowers/notes/2026-11-26-rustdesk-measure.md`. This file records only how the fork carries it out and the
 choices the brief left to the fork.
 
+Upstream base: RustDesk 1.5.5 (merged 2026-12-23; 1.5.3, master `a0c0963c4`, before). Newer upstream releases are merged
+with the next fork change (yoros, 2026-12-08).
+
 ## Where the code is
 
 - `src/rsacl.rs` and `src/rsacl/acl.rs` hold everything; upstream files get call sites only: `common.rs`
