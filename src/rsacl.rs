@@ -38,6 +38,10 @@ pub const API: &str = "https://acl.rsautomation.co.kr/rd";
 /// `%LOCALAPPDATA%\<this name's stem>` and starts it under this name whatever the downloaded file is called, so
 /// one name is both the edition's marker and its own folder, in every process the exe starts.
 pub const DEALER_EXE: &str = "rsa-support.exe";
+/// The dealer edition's app name: RustDesk names its config folder, IPC pipe and processes after it (`DEALER_EXE`
+/// is its lower case). Windows builds refuse an IPC peer with another exe path, so under the name `RustDesk` the
+/// dealer edition would get no ID on a PC where the official RustDesk is installed or open.
+const DEALER_APP_NAME: &str = "RSA-Support";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Edition {
@@ -79,12 +83,6 @@ pub fn edition() -> Edition {
     *EDITION.get_or_init(|| {
         std::env::current_exe().map_or(Edition::Employee, |p| Edition::of_exe(&p.to_string_lossy()))
     })
-}
-
-/// The dealer edition's process name, which is not `<app name>.exe` as RustDesk assumes of its own processes.
-#[cfg(windows)]
-pub fn dealer_exe() -> Option<String> {
-    (edition() == Edition::Dealer).then(|| DEALER_EXE.to_owned())
 }
 
 /// Override settings: the user cannot change these (rs-acl plan, Global Constraints).
@@ -137,8 +135,7 @@ pub const HARD_SETTINGS: &[(&str, &str)] = &[("disable-tcp-listen", "Y")];
 /// What the dealer edition sets differently, on top of the three lists above.
 const DEALER_OVERRIDE_SETTINGS: &[(&str, &str)] = &[
     ("api-server", ""),
-    // The official RustDesk these PCs ran before keeps its options in the same folder, and a stored "full" or
-    // "view" there would outrank every enable-* above.
+    // A stored "full" or "view" would outrank every enable-* above.
     ("access-mode", "custom"),
 ];
 const DEALER_BUILTIN_SETTINGS: &[(&str, &str)] = &[
@@ -156,6 +153,9 @@ const DEALER_HARD_SETTINGS: &[(&str, &str)] = &[
 /// Fill RustDesk's settings maps. Called at the end of `load_custom_client`, in every process of the exe
 /// (main window, connection manager, installed service), so they all agree.
 pub fn apply_settings() {
+    if edition() == Edition::Dealer {
+        *config::APP_NAME.write().unwrap() = DEALER_APP_NAME.to_owned();
+    }
     apply_settings_for(edition());
 }
 
@@ -379,6 +379,9 @@ pub fn enter() -> bool {
         }
         ACTIVE.store(true, Ordering::SeqCst);
         if edition == Edition::Dealer {
+            if let Some(id) = dealer_id(&config::Config::get_id()) {
+                config::Config::set_id(&id);
+            }
             std::thread::spawn(dealer_worker);
             return true;
         }
@@ -482,6 +485,21 @@ fn worker() {
         }
         std::thread::sleep(Duration::from_millis(500));
     }
+}
+
+/// The dealer edition's own 9-digit ID, or None when `current` already is one. RustDesk derives an ID from the MAC
+/// address (29 bits), so beside the official RustDesk both would register one ID with two keys and break each
+/// other; an ID above that range is nobody's derived one.
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+fn dealer_id(current: &str) -> Option<String> {
+    use hbb_common::rand::Rng;
+    const DERIVED_END: u32 = 1 << 29;
+    let derived = current.parse::<u32>().map_or(true, |id| id < DERIVED_END);
+    derived.then(|| {
+        hbb_common::rand::thread_rng()
+            .gen_range(DERIVED_END..1_000_000_000)
+            .to_string()
+    })
 }
 
 /// How long the dealer's PC may stay unregistered before the card asks to check the internet connection.
@@ -828,6 +846,18 @@ mod tests {
         assert_eq!(edition(), Edition::Employee);
         assert_ne!(Edition::Dealer.window_title(), Edition::Employee.window_title());
         assert_ne!(Edition::Dealer.instance_lock(), Edition::Employee.instance_lock());
+    }
+
+    #[test]
+    fn dealer_has_its_own_id() {
+        assert_eq!(format!("{}.exe", DEALER_APP_NAME.to_lowercase()), DEALER_EXE);
+        for derived in ["", "16824222", "157690666", "536870911"] {
+            let id = dealer_id(derived).unwrap();
+            assert_eq!(id.len(), 9);
+            assert_eq!(dealer_id(&id), None, "{id} is kept at the next start");
+        }
+        // What RustDesk picks itself when the server refuses an ID.
+        assert_eq!(dealer_id("1234567890"), None);
     }
 
     #[test]

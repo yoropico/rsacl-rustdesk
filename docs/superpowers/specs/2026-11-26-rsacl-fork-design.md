@@ -14,8 +14,7 @@ with the next fork change (yoros, 2026-12-08).
   (`load_custom_client` calls `rsacl::apply_settings`), `core_main.rs` (`rsacl::enter` for a start with no
   arguments), `flutter_ffi.rs` (`main_get_common` / `main_set_common` keys `rsacl-*`), `rendezvous_mediator.rs`
   (`rsacl::no_inbound` forces relay), `server/connection.rs` (`SessionKey::name`), `flutter/lib/main.dart`
-  (`runRsaclApp`), `flutter/lib/desktop/pages/rsacl_page.dart` (the window), `flutter/pubspec.yaml` (assets),
-  `server/portable_service.rs` (`rsacl::dealer_exe`).
+  (`runRsaclApp`), `flutter/lib/desktop/pages/rsacl_page.dart` (the window), `flutter/pubspec.yaml` (assets).
 
 ## Settings
 
@@ -72,10 +71,14 @@ Binding design: rs-acl `docs/superpowers/specs/2026-12-23-ra-dealer-edition-desi
   name too (`%LOCALAPPDATA%\rsa-support`), and every process the exe starts (connection manager, elevated helper) runs
   under it. The downloaded file's own name plays no part. A build-time flag would compile the crate twice; a marker file
   would still need a packer change for the folder.
-- **App name stays `RustDesk`**, so the config folder and IPC pipe are shared with an official RustDesk on the PC and
-  the ID stays the one the dealer had. A separate app name would make a second host with a new key for the same
-  MAC-derived ID, and the server would then hold the wrong key for an installed official RustDesk (the dealer PCs with
-  unattended access). `access-mode = custom` is forced because that shared config may hold `full` or `view`.
+- **Own app name `RSA-Support`, as an upstream custom client has.** RustDesk names the config folder, the IPC pipe
+  and its process lookups after it. A Windows build refuses an IPC peer whose exe path differs
+  (`ipc/auth.rs`), so under the name `RustDesk` the dealer exe got no ID on a PC where the official RustDesk was
+  installed or open, which is where dealers come from.
+- **Own ID.** RustDesk derives the ID from the MAC address, so two hosts on one PC would register one ID with two keys;
+  the server keeps the last key and the other host, perhaps an installed official RustDesk with unattended access,
+  stops being reachable. The first start therefore picks a random 9-digit ID above the 29-bit derived range and keeps
+  it. A dealer's ID so differs from the one the official exe showed.
 - **No acl, no API server.** The dealer worker only reads the registration and the connected helpers; the end of
   support withdraws nothing and no PC key is made. `register-device = N` makes `get_api_server` empty, so heartbeat,
   sysinfo and audits are not posted; an empty `api-server` alone would make RustDesk derive
@@ -85,8 +88,3 @@ Binding design: rs-acl `docs/superpowers/specs/2026-12-23-ra-dealer-edition-desi
 - **Card.** Ready while the ID is registered; error after 20 s without registration, counted from the start or from the
   last time it was registered; back to ready by itself. A connected helper outranks both.
 - **Own** window title (`rsacl-title`) and instance mutex (`Local\rsacl-ra-dealer-window`).
-
-Known limits: when another RustDesk already hosts on the PC (the employee exe running, or an installed official
-RustDesk), the dealer exe attaches to it as any second RustDesk does: its card shows that host's ID, the other program
-answers the helper by its own rules, and the card never turns to "connected". An open official main window (title
-`RustDesk`) comes forward instead of the card.
