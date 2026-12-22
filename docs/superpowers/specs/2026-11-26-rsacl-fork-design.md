@@ -14,7 +14,8 @@ with the next fork change (yoros, 2026-12-08).
   (`load_custom_client` calls `rsacl::apply_settings`), `core_main.rs` (`rsacl::enter` for a start with no
   arguments), `flutter_ffi.rs` (`main_get_common` / `main_set_common` keys `rsacl-*`), `rendezvous_mediator.rs`
   (`rsacl::no_inbound` forces relay), `server/connection.rs` (`SessionKey::name`), `flutter/lib/main.dart`
-  (`runRsaclApp`), `flutter/lib/desktop/pages/rsacl_page.dart` (the window), `flutter/pubspec.yaml` (assets).
+  (`runRsaclApp`), `flutter/lib/desktop/pages/rsacl_page.dart` (the window), `flutter/pubspec.yaml` (assets),
+  `server/portable_service.rs` (`rsacl::dealer_exe`).
 
 ## Settings
 
@@ -61,3 +62,31 @@ with the next fork change (yoros, 2026-12-08).
 
 - Kept as RustDesk draws it (helper name, 수락, 취소). "수락 및 권한 상승" is hidden: the employee is a standard
   user, so it would only raise a UAC prompt for an administrator's password that the helper cannot see.
+
+## Dealer edition (`rsa-support.exe`, 2026-12-23)
+
+Binding design: rs-acl `docs/superpowers/specs/2026-12-23-ra-dealer-edition-design.md`. What the fork chose:
+
+- **Selection.** CI packs the same build twice; in the dealer package `rustdesk.exe` is renamed `rsa-support.exe`
+  (`DEALER_EXE`), and `Edition::of_exe` reads the running exe's name. The packer takes the extraction folder from that
+  name too (`%LOCALAPPDATA%\rsa-support`), and every process the exe starts (connection manager, elevated helper) runs
+  under it. The downloaded file's own name plays no part. A build-time flag would compile the crate twice; a marker file
+  would still need a packer change for the folder.
+- **App name stays `RustDesk`**, so the config folder and IPC pipe are shared with an official RustDesk on the PC and
+  the ID stays the one the dealer had. A separate app name would make a second host with a new key for the same
+  MAC-derived ID, and the server would then hold the wrong key for an installed official RustDesk (the dealer PCs with
+  unattended access). `access-mode = custom` is forced because that shared config may hold `full` or `view`.
+- **No acl, no API server.** The dealer worker only reads the registration and the connected helpers; the end of
+  support withdraws nothing and no PC key is made. `register-device = N` makes `get_api_server` empty, so heartbeat,
+  sysinfo and audits are not posted; an empty `api-server` alone would make RustDesk derive
+  `http://rd.rsautomation.co.kr:21114`. The flag also travels in `RegisterPk`, where hbbs OSS 1.1.16 does not read it.
+- **File name.** `RUSTDESK_APPNAME`, from which RustDesk reads a server and key, is overwritten at start, and
+  `disable-installation = Y` keeps a name ending in `install.exe` from installing.
+- **Card.** Ready while the ID is registered; error after 20 s without registration, counted from the start or from the
+  last time it was registered; back to ready by itself. A connected helper outranks both.
+- **Own** window title (`rsacl-title`) and instance mutex (`Local\rsacl-ra-dealer-window`).
+
+Known limits: when another RustDesk already hosts on the PC (the employee exe running, or an installed official
+RustDesk), the dealer exe attaches to it as any second RustDesk does: its card shows that host's ID, the other program
+answers the helper by its own rules, and the card never turns to "connected". An open official main window (title
+`RustDesk`) comes forward instead of the card.

@@ -866,6 +866,8 @@ pub mod client {
 
     fn has_running_portable_service_process() -> bool {
         let app_exe = format!("{}.exe", crate::get_app_name().to_lowercase());
+        // rsacl: the dealer edition runs under its own exe name.
+        let app_exe = crate::rsacl::dealer_exe().unwrap_or(app_exe);
         !crate::platform::get_pids_of_process_with_first_arg(&app_exe, "--portable-service")
             .is_empty()
     }

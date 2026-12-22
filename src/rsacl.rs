@@ -9,6 +9,8 @@
 //! - In the employee's portable run (`enter`), a worker reports the registered RustDesk ID to acl and keeps the
 //!   state the Flutter `RsaclPage` shows (Main / Connected artboards of the 1안 design); `get_common` and
 //!   `set_common` carry that state over the existing `main_get_common` / `main_set_common` bridge calls.
+//! - The same build is packed a second time as the dealer edition (`Edition::Dealer`, `rsa-support.exe`) for PCs
+//!   outside the company: no acl call at all, and the card shows the RustDesk ID itself.
 
 pub mod acl;
 
@@ -21,7 +23,7 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
     Mutex,
 };
-use std::path::PathBuf;
+use std::{path::PathBuf, sync::OnceLock};
 
 /// The in-house RustDesk server (infra-cmdb `sys/RUSTDESK`), rendezvous and relay.
 pub const SERVER: &str = "rd.rsautomation.co.kr";
@@ -31,6 +33,59 @@ pub const KEY: &str = "SdU39Df9+bDXWTK2uzsifq9hU6MEqJqnaAPQP7Mmo4s=";
 /// heartbeat to `<API>/api/heartbeat`. Without it RustDesk derives `http://rd.rsautomation.co.kr:21114`,
 /// where nothing answers.
 pub const API: &str = "https://acl.rsautomation.co.kr/rd";
+
+/// The dealer edition's exe inside its package. The packer (`libs/portable`) extracts a package to
+/// `%LOCALAPPDATA%\<this name's stem>` and starts it under this name whatever the downloaded file is called, so
+/// one name is both the edition's marker and its own folder, in every process the exe starts.
+pub const DEALER_EXE: &str = "rsa-support.exe";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Edition {
+    /// `rsacl-ra.exe`: an employee's PC inside the company, with a 접수 번호 from acl.
+    Employee,
+    /// `rsa-support.exe`: a dealer's PC outside the company, which cannot reach acl.
+    Dealer,
+}
+
+impl Edition {
+    fn of_exe(path: &str) -> Self {
+        let name = path.rsplit(['\\', '/']).next().unwrap_or_default();
+        if name.eq_ignore_ascii_case(DEALER_EXE) {
+            Edition::Dealer
+        } else {
+            Edition::Employee
+        }
+    }
+
+    /// The title `RsaclPage` gives its window (`rsacl-title`); a second run finds the first by it.
+    fn window_title(self) -> &'static str {
+        match self {
+            Edition::Employee => "원격 지원 요청",
+            Edition::Dealer => "RS오토메이션 원격 지원",
+        }
+    }
+
+    /// The named mutex that keeps one run per user session.
+    fn instance_lock(self) -> &'static str {
+        match self {
+            Edition::Employee => "Local\\rsacl-ra-employee-window",
+            Edition::Dealer => "Local\\rsacl-ra-dealer-window",
+        }
+    }
+}
+
+pub fn edition() -> Edition {
+    static EDITION: OnceLock<Edition> = OnceLock::new();
+    *EDITION.get_or_init(|| {
+        std::env::current_exe().map_or(Edition::Employee, |p| Edition::of_exe(&p.to_string_lossy()))
+    })
+}
+
+/// The dealer edition's process name, which is not `<app name>.exe` as RustDesk assumes of its own processes.
+#[cfg(windows)]
+pub fn dealer_exe() -> Option<String> {
+    (edition() == Edition::Dealer).then(|| DEALER_EXE.to_owned())
+}
 
 /// Override settings: the user cannot change these (rs-acl plan, Global Constraints).
 pub const OVERRIDE_SETTINGS: &[(&str, &str)] = &[
@@ -79,23 +134,56 @@ pub const BUILTIN_SETTINGS: &[(&str, &str)] = &[
 /// Hard settings: `disable-tcp-listen` makes the controlled side relay instead of listening for a TCP punch.
 pub const HARD_SETTINGS: &[(&str, &str)] = &[("disable-tcp-listen", "Y")];
 
+/// What the dealer edition sets differently, on top of the three lists above.
+const DEALER_OVERRIDE_SETTINGS: &[(&str, &str)] = &[
+    ("api-server", ""),
+    // The official RustDesk these PCs ran before keeps its options in the same folder, and a stored "full" or
+    // "view" there would outrank every enable-* above.
+    ("access-mode", "custom"),
+];
+const DEALER_BUILTIN_SETTINGS: &[(&str, &str)] = &[
+    // No API server at all: heartbeat, sysinfo and audits are not posted. An empty `api-server` alone makes
+    // RustDesk derive `http://rd.rsautomation.co.kr:21114`. The rendezvous server ignores the flag.
+    ("register-device", "N"),
+    // A dealer often administers the PC, and the official exe offers "수락 및 권한 상승" too.
+    ("hide-elevate-button-in-accept-window", "N"),
+];
+const DEALER_HARD_SETTINGS: &[(&str, &str)] = &[
+    // A file name ending in `install.exe` must not install it.
+    ("disable-installation", "Y"),
+];
+
 /// Fill RustDesk's settings maps. Called at the end of `load_custom_client`, in every process of the exe
 /// (main window, connection manager, installed service), so they all agree.
 pub fn apply_settings() {
+    apply_settings_for(edition());
+}
+
+fn apply_settings_for(edition: Edition) {
+    let (dealer_override, dealer_builtin, dealer_hard) = match edition {
+        Edition::Employee => (&[][..], &[][..], &[][..]),
+        Edition::Dealer => (DEALER_OVERRIDE_SETTINGS, DEALER_BUILTIN_SETTINGS, DEALER_HARD_SETTINGS),
+    };
+    // RustDesk reads a server and key out of the downloaded file's name, which the packer passes on in this
+    // variable. The dealer edition's name means nothing, so nobody can point our signed exe at another server.
+    #[cfg(windows)]
+    if edition == Edition::Dealer {
+        std::env::set_var(crate::common::PORTABLE_APPNAME_RUNTIME_ENV_KEY, DEALER_EXE);
+    }
     {
         let mut m = config::OVERWRITE_SETTINGS.write().unwrap();
-        for (k, v) in OVERRIDE_SETTINGS {
+        for (k, v) in OVERRIDE_SETTINGS.iter().chain(dealer_override) {
             m.insert((*k).to_owned(), (*v).to_owned());
         }
     }
     {
         let mut m = config::BUILTIN_SETTINGS.write().unwrap();
-        for (k, v) in BUILTIN_SETTINGS {
+        for (k, v) in BUILTIN_SETTINGS.iter().chain(dealer_builtin) {
             m.insert((*k).to_owned(), (*v).to_owned());
         }
     }
     let mut m = config::HARD_SETTINGS.write().unwrap();
-    for (k, v) in HARD_SETTINGS {
+    for (k, v) in HARD_SETTINGS.iter().chain(dealer_hard) {
         m.insert((*k).to_owned(), (*v).to_owned());
     }
 }
@@ -143,6 +231,14 @@ pub fn withdraw() {
 }
 
 fn withdraw_within(timeout: std::time::Duration) {
+    withdraw_as(edition(), timeout);
+}
+
+fn withdraw_as(edition: Edition, timeout: std::time::Duration) {
+    // The dealer edition opened no request, and `pc_key` would write a key file.
+    if edition == Edition::Dealer {
+        return;
+    }
     let key = pc_key();
     if key.is_empty() {
         return;
@@ -171,6 +267,14 @@ pub fn error_text(e: &RsaclError, pc: &str) -> String {
              계속 안 되면 전산 담당자에게 이 창을 보여 주세요.\n\n{pc} · 서버 오류 {code}"
         ),
     }
+}
+
+/// The dealer edition's error card: no connection number yet.
+fn dealer_error_text(pc: &str) -> String {
+    format!(
+        "연결 번호를 받지 못했습니다.\n\n인터넷에 연결되어 있는지 확인해 주세요.\n연결되면 번호가 자동으로 나타납니다.\n\n\
+         계속 안 되면 RS오토메이션 담당자에게 알려 주세요.\n\n{pc} · 서버 응답 없음"
+    )
 }
 
 fn other_error_text(message: &str) -> String {
@@ -208,7 +312,7 @@ pub struct State {
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 impl State {
-    fn to_json(&self) -> String {
+    fn to_json(&self, edition: Edition) -> String {
         let phase = match self.phase {
             Phase::Wait => "wait",
             Phase::Ready => "ready",
@@ -216,6 +320,7 @@ impl State {
             Phase::Error => "error",
         };
         serde_json::json!({
+            "edition": if edition == Edition::Dealer { "dealer" } else { "employee" },
             "phase": phase,
             "number": self.number,
             "until": self.until,
@@ -267,11 +372,16 @@ pub fn enter() -> bool {
         if crate::platform::is_cur_exe_the_installed() {
             return true;
         }
-        if !win::single_instance() {
-            win::focus_first();
+        let edition = edition();
+        if !win::single_instance(edition.instance_lock()) {
+            win::focus_first(edition.window_title());
             return false;
         }
         ACTIVE.store(true, Ordering::SeqCst);
+        if edition == Edition::Dealer {
+            std::thread::spawn(dealer_worker);
+            return true;
+        }
         std::thread::spawn(worker);
         win::watch_session_end();
     }
@@ -374,6 +484,53 @@ fn worker() {
     }
 }
 
+/// How long the dealer's PC may stay unregistered before the card asks to check the internet connection.
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+const DEALER_OFFLINE: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// The dealer edition's worker: the card follows the ID's registration and the connected helpers, nothing else.
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+fn dealer_worker() {
+    use std::time::{Duration, Instant};
+    crate::ui_interface::start_option_status_sync();
+    let mut last_online = Instant::now();
+    while !QUITTING.load(Ordering::SeqCst) {
+        let id = registered_id();
+        if id.is_some() {
+            last_online = Instant::now();
+        }
+        let helpers = connected_helpers();
+        set_state(|s| {
+            let before = s.phase.clone();
+            dealer_step(s, id, &helpers, last_online.elapsed());
+            if s.phase != before {
+                log::info!("rsacl: dealer card {:?}, ID {}", s.phase, s.number);
+            }
+        });
+        std::thread::sleep(Duration::from_millis(500));
+    }
+}
+
+/// `id` is the ID while it is registered, `offline` how long it has not been.
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+fn dealer_step(s: &mut State, id: Option<String>, helpers: &[String], offline: std::time::Duration) {
+    let online = id.is_some();
+    if let Some(id) = id {
+        s.number = id;
+    }
+    s.helper = helpers.join(", ");
+    s.phase = if !helpers.is_empty() {
+        Phase::Connected
+    } else if !online && offline >= DEALER_OFFLINE {
+        s.error = dealer_error_text(&s.target);
+        Phase::Error
+    } else if s.number.is_empty() {
+        Phase::Wait
+    } else {
+        Phase::Ready
+    };
+}
+
 /// 닫기 and 지원 끝내기, step one: withdraw the request, end every session and close the connection manager.
 /// Runs on the caller's thread and returns, so the page can then close its window and the process ends the
 /// normal way (the first build called `exit` from a background thread, and on RS-OP-KPMG the process stayed
@@ -425,13 +582,14 @@ fn terminate() -> ! {
     std::process::exit(0)
 }
 
-/// `main_get_common` keys: `rsacl-mode` ("Y" in the employee's run), `rsacl-state` (JSON for RsaclPage) and
-/// `rsacl-quit` (runs `end_support`, answers "ok" when done; the page then closes its window).
+/// `main_get_common` keys: `rsacl-mode` ("Y" in the employee's or dealer's run), `rsacl-title` (its window's
+/// title), `rsacl-state` (JSON for RsaclPage) and `rsacl-quit` (runs `end_support`, answers "ok" when done; the page then closes its window).
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub fn get_common(key: &str) -> Option<String> {
     match key {
         "rsacl-mode" => Some(if is_active() { "Y" } else { "N" }.to_owned()),
-        "rsacl-state" => Some(STATE.lock().unwrap().to_json()),
+        "rsacl-title" => Some(edition().window_title().to_owned()),
+        "rsacl-state" => Some(STATE.lock().unwrap().to_json(edition())),
         "rsacl-quit" => {
             if is_active() {
                 end_support();
@@ -470,8 +628,6 @@ mod win {
         um::{synchapi::CreateMutexW, winuser::*},
     };
 
-    /// The title `RsaclPage` gives its window; the second run finds the first by it.
-    pub const WINDOW_TITLE: &str = "원격 지원 요청";
     const FLUTTER_WINDOW_CLASS: &str = "FLUTTER_RUNNER_WIN32_WINDOW";
     const ERROR_ALREADY_EXISTS: i32 = 183;
 
@@ -480,17 +636,17 @@ mod win {
     }
 
     /// One run per user session: a session-local named mutex, held for the life of the process.
-    pub fn single_instance() -> bool {
-        let name = wide("Local\\rsacl-ra-employee-window");
+    pub fn single_instance(lock: &str) -> bool {
+        let name = wide(lock);
         let h = unsafe { CreateMutexW(null_mut(), TRUE, name.as_ptr()) };
         let existed = std::io::Error::last_os_error().raw_os_error() == Some(ERROR_ALREADY_EXISTS);
         !h.is_null() && !existed
     }
 
     /// Bring the first run's window forward (this process was started by the user, so it may).
-    pub fn focus_first() {
+    pub fn focus_first(title: &str) {
         let class = wide(FLUTTER_WINDOW_CLASS);
-        let title = wide(WINDOW_TITLE);
+        let title = wide(title);
         unsafe {
             let hwnd = FindWindowW(class.as_ptr(), title.as_ptr());
             if !hwnd.is_null() {
@@ -555,10 +711,22 @@ mod win {
 mod tests {
     use super::*;
     use hbb_common::{config::Config, password_security};
+    use std::{sync::MutexGuard, time::Duration};
+
+    /// The settings maps are global: one test at a time, each starting from empty maps.
+    fn apply(edition: Edition) -> MutexGuard<'static, ()> {
+        static LOCK: Mutex<()> = Mutex::new(());
+        let guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        config::OVERWRITE_SETTINGS.write().unwrap().clear();
+        config::BUILTIN_SETTINGS.write().unwrap().clear();
+        config::HARD_SETTINGS.write().unwrap().clear();
+        apply_settings_for(edition);
+        guard
+    }
 
     #[test]
     fn settings_have_every_option() {
-        apply_settings();
+        let _settings = apply(Edition::Employee);
         for (k, v) in OVERRIDE_SETTINGS {
             assert_eq!(Config::get_option(k), *v, "{k}");
         }
@@ -610,21 +778,21 @@ mod tests {
 
     #[test]
     fn no_password_mode() {
-        apply_settings();
+        let _settings = apply(Edition::Employee);
         assert_eq!(password_security::approve_mode(), password_security::ApproveMode::Click);
         assert!(!password_security::temporary_enabled());
     }
 
     #[test]
     fn rendezvous_server_is_ours() {
-        apply_settings();
+        let _settings = apply(Edition::Employee);
         assert_eq!(Config::get_rendezvous_server(), "rd.rsautomation.co.kr:21116");
         assert!(no_inbound());
     }
 
     #[test]
     fn audits_go_to_rs_acl() {
-        apply_settings();
+        let _settings = apply(Edition::Employee);
         let api = || Config::get_option("api-server");
         let custom = || Config::get_option("custom-rendezvous-server");
         assert_eq!(crate::common::get_api_server(api(), custom()), "https://acl.rsautomation.co.kr/rd");
@@ -645,5 +813,119 @@ mod tests {
         assert!(t.ends_with("RS-OP-KPMG · 요청 거절"));
         assert!(error_text(&RsaclError::Server(429), "PC").ends_with("PC · 서버 오류 429"));
         assert!(error_text(&RsaclError::Offline, "PC").ends_with("PC · 서버 응답 없음"));
+    }
+
+    #[test]
+    fn edition_follows_the_packed_exe() {
+        let of = Edition::of_exe;
+        assert_eq!(of(r"C:\Users\kim\AppData\Local\rsa-support\rsa-support.exe"), Edition::Dealer);
+        assert_eq!(of(r"C:\Users\kim\AppData\Local\rsa-support\RSA-Support.EXE"), Edition::Dealer);
+        assert_eq!(of(r"C:\Users\kim\AppData\Local\rustdesk\rustdesk.exe"), Edition::Employee);
+        assert_eq!(of(r"C:\Program Files\RustDesk\RustDesk.exe"), Edition::Employee);
+        // The folder alone is not the marker.
+        assert_eq!(of(r"C:\rsa-support.exe\rustdesk.exe"), Edition::Employee);
+        // This test binary is neither: the employee edition is the default.
+        assert_eq!(edition(), Edition::Employee);
+        assert_ne!(Edition::Dealer.window_title(), Edition::Employee.window_title());
+        assert_ne!(Edition::Dealer.instance_lock(), Edition::Employee.instance_lock());
+    }
+
+    #[test]
+    fn dealer_settings_keep_the_access_rules() {
+        let _settings = apply(Edition::Dealer);
+        for (k, v) in OVERRIDE_SETTINGS.iter().filter(|(k, _)| *k != "api-server") {
+            assert_eq!(Config::get_option(k), *v, "{k}");
+        }
+        assert_eq!(Config::get_option("access-mode"), "custom");
+        assert_eq!(password_security::approve_mode(), password_security::ApproveMode::Click);
+        assert!(config::is_disable_tcp_listen());
+        assert!(config::is_disable_installation());
+        assert_eq!(crate::common::get_builtin_option("hide-elevate-button-in-accept-window"), "N");
+        assert_eq!(crate::common::get_builtin_option("hide-security-settings"), "Y");
+    }
+
+    #[test]
+    fn dealer_posts_no_heartbeat_and_no_audit() {
+        let _settings = apply(Edition::Dealer);
+        let api = || Config::get_option("api-server");
+        let custom = || Config::get_option("custom-rendezvous-server");
+        assert_eq!(crate::common::get_api_server(api(), custom()), "");
+        for typ in ["conn", "file", "alarm"] {
+            assert_eq!(crate::common::get_audit_server(api(), custom(), typ.to_owned()), "");
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn dealer_file_name_names_no_server() {
+        std::env::set_var(
+            crate::common::PORTABLE_APPNAME_RUNTIME_ENV_KEY,
+            "rsa-support-host=evil.example,key=abc,api=https://evil.example.exe",
+        );
+        let _settings = apply(Edition::Dealer);
+        assert!(crate::platform::windows::get_license_from_exe_name().is_err());
+        assert_eq!(Config::get_rendezvous_server(), "rd.rsautomation.co.kr:21116");
+    }
+
+    #[test]
+    fn dealer_calls_no_acl() {
+        let _env = acl::tests::ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!("rsacl-test-dealer-{}", acl::new_key()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let acl = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        acl.set_nonblocking(true).unwrap();
+        let saved = std::env::var_os("LOCALAPPDATA");
+        std::env::set_var("LOCALAPPDATA", &dir);
+        std::env::set_var("RSACL_RA_BASE", format!("http://{}", acl.local_addr().unwrap()));
+        let key = dir.join("rsacl-ra").join("key");
+
+        withdraw_as(Edition::Dealer, Duration::from_millis(200));
+        assert!(acl.accept().is_err(), "the dealer edition called acl");
+        assert!(!key.exists(), "the dealer edition wrote a PC key");
+        // The same end of support in the employee edition does both.
+        withdraw_as(Edition::Employee, Duration::from_millis(200));
+        assert!(acl.accept().is_ok());
+        assert!(key.exists());
+
+        std::env::remove_var("RSACL_RA_BASE");
+        match saved {
+            Some(v) => std::env::set_var("LOCALAPPDATA", v),
+            None => std::env::remove_var("LOCALAPPDATA"),
+        }
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn dealer_card_follows_the_registration() {
+        let secs = Duration::from_secs;
+        let id = || Some("157690666".to_owned());
+        let helper = ["홍길동".to_owned()];
+        let mut s = State {
+            phase: Phase::Wait,
+            number: String::new(),
+            until: String::new(),
+            target: "DEALER-PC".to_owned(),
+            helper: String::new(),
+            error: String::new(),
+        };
+        dealer_step(&mut s, None, &[], secs(19));
+        assert_eq!(s.phase, Phase::Wait);
+        dealer_step(&mut s, None, &[], secs(20));
+        assert_eq!(s.phase, Phase::Error);
+        assert!(s.error.contains("인터넷에 연결되어 있는지 확인해 주세요."));
+        assert!(s.error.ends_with("DEALER-PC · 서버 응답 없음"));
+        // It becomes ready by itself.
+        dealer_step(&mut s, id(), &[], secs(0));
+        assert_eq!((s.phase.clone(), s.number.as_str()), (Phase::Ready, "157690666"));
+        dealer_step(&mut s, id(), &helper, secs(0));
+        assert_eq!((s.phase.clone(), s.helper.as_str()), (Phase::Connected, "홍길동"));
+        // A session goes on through a lost registration, and a short loss keeps the number on screen.
+        dealer_step(&mut s, None, &helper, secs(60));
+        assert_eq!(s.phase, Phase::Connected);
+        dealer_step(&mut s, None, &[], secs(5));
+        assert_eq!((s.phase.clone(), s.number.as_str()), (Phase::Ready, "157690666"));
+        let json: serde_json::Value = serde_json::from_str(&s.to_json(Edition::Dealer)).unwrap();
+        assert_eq!(json["edition"], "dealer");
+        assert_eq!(json["phase"], "ready");
     }
 }

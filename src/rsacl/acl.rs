@@ -150,13 +150,16 @@ pub fn until_kst(now: chrono::DateTime<chrono::Utc>, minutes: u32) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use std::{
         io::{Read, Write},
         net::TcpListener,
-        sync::mpsc,
+        sync::{mpsc, Mutex},
     };
+
+    /// Held by a test that sets the process's environment.
+    pub static ENV: Mutex<()> = Mutex::new(());
 
     /// One-shot HTTP stub: answers the first request with `status` and `body`, hands back the request.
     fn stub(status: u16, body: &'static str) -> (String, mpsc::Receiver<String>) {
@@ -297,6 +300,7 @@ mod tests {
 
     #[test]
     fn base_from_env() {
+        let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
         std::env::set_var("RSACL_RA_BASE", "http://127.0.0.1:9/ ");
         assert_eq!(base_url(), "http://127.0.0.1:9");
         std::env::remove_var("RSACL_RA_BASE");

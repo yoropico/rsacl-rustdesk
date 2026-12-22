@@ -3,6 +3,8 @@
 //
 // The Rust side (src/rsacl.rs) reports the RustDesk ID to acl and keeps the state; this page polls it with
 // `main_get_common_sync("rsacl-state")` and ends through `main_get_common("rsacl-quit")`.
+//
+// In the dealer edition (`edition` "dealer" in the state) the same card shows the RustDesk ID as the 연결 번호.
 
 import 'dart:async';
 import 'dart:convert';
@@ -11,9 +13,9 @@ import 'dart:io' show exit;
 import 'package:flutter/material.dart';
 import 'package:window_manager/window_manager.dart';
 
+import '../../common/formatter/id_formatter.dart';
 import '../../models/platform_model.dart';
 
-const String kRsaclWindowTitle = '원격 지원 요청'; // src/rsacl.rs `win::WINDOW_TITLE` finds the window by it
 const Size kRsaclWindowSize = Size(400, 480);
 const String _font = 'RsaclPretendard';
 
@@ -36,17 +38,19 @@ const double _radiusPill = 99; // --rsui-radius-pill
 
 /// Started by `runMainApp` instead of RustDesk's main window when the Rust side says `rsacl-mode` is on.
 void runRsaclApp() {
-  runApp(const RsaclApp());
-  const options = WindowOptions(
+  // src/rsacl.rs `Edition::window_title`: a second run finds the window by it.
+  final title = bind.mainGetCommonSync(key: 'rsacl-title');
+  runApp(RsaclApp(title: title));
+  final options = WindowOptions(
     size: kRsaclWindowSize,
     center: true,
     backgroundColor: _white,
     skipTaskbar: false,
     titleBarStyle: TitleBarStyle.hidden,
-    title: kRsaclWindowTitle,
+    title: title,
   );
   windowManager.waitUntilReadyToShow(options, () async {
-    await windowManager.setTitle(kRsaclWindowTitle);
+    await windowManager.setTitle(title);
     await windowManager.setSize(kRsaclWindowSize);
     await windowManager.setResizable(false);
     await windowManager.setMaximizable(false);
@@ -60,12 +64,13 @@ void runRsaclApp() {
 bool isRsaclMode() => bind.mainGetCommonSync(key: 'rsacl-mode') == 'Y';
 
 class RsaclApp extends StatelessWidget {
-  const RsaclApp({super.key});
+  final String title;
+  const RsaclApp({super.key, required this.title});
 
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: kRsaclWindowTitle,
+      title: title,
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
         useMaterial3: false,
@@ -145,14 +150,18 @@ class _RsaclPageState extends State<RsaclPage> with WindowListener {
   Widget build(BuildContext context) => RsaclCard(state: _s, onQuit: _quit);
 }
 
-/// The card itself, for a given state (`phase` wait / ready / connected / error, `number`, `until`,
-/// `target`, `helper`, `error`); no FFI, so it can be drawn in a test.
+/// The card itself, for a given state (`edition` employee / dealer, `phase` wait / ready / connected / error,
+/// `number`, `until`, `target`, `helper`, `error`); no FFI, so it can be drawn in a test.
 class RsaclCard extends StatelessWidget {
   final Map<String, dynamic> state;
   final VoidCallback onQuit;
   const RsaclCard({super.key, required this.state, required this.onQuit});
 
   String _str(String k) => (state[k] ?? '').toString();
+
+  bool get _dealer => _str('edition') == 'dealer';
+  String get _numberLabel => _dealer ? '연결 번호' : '접수 번호';
+  String get _number => _dealer ? formatID(_str('number')) : _str('number');
 
   @override
   Widget build(BuildContext context) {
@@ -167,7 +176,10 @@ class RsaclCard extends StatelessWidget {
         break;
       case 'ready':
         body = _main();
-        footer = _footer('${_str('until')}까지 유지 · ${_str('target')}',
+        footer = _footer(
+            _dealer
+                ? _str('target')
+                : '${_str('until')}까지 유지 · ${_str('target')}',
             _Btn(label: '닫기', onPressed: onQuit));
         break;
       case 'error':
@@ -264,20 +276,22 @@ class RsaclCard extends StatelessWidget {
 
   // Main artboard.
   Widget _main() {
-    return _center([
-      const Text('접수 번호', style: TextStyle(fontSize: 14, color: _ink600)),
-      Text(
-        _str('number'),
-        style: const TextStyle(
-          fontSize: 64,
-          fontWeight: FontWeight.w700,
-          letterSpacing: 8,
-          color: _ink900,
-          fontFeatures: [FontFeature.tabularFigures()],
-        ),
+    final number = Text(
+      _number,
+      style: TextStyle(
+        fontSize: _dealer ? 52 : 64,
+        fontWeight: FontWeight.w700,
+        letterSpacing: _dealer ? 1 : 8,
+        color: _ink900,
+        fontFeatures: const [FontFeature.tabularFigures()],
       ),
-      const Text(
-        'IT팀에 이 번호를 알려 주세요.\n담당자가 연결하면 뜨는 창에서 [수락]을 누르세요.',
+    );
+    return _center([
+      Text(_numberLabel, style: const TextStyle(fontSize: 14, color: _ink600)),
+      // An ID has up to 10 digits; the longest ones shrink to stay on one line.
+      _dealer ? FittedBox(fit: BoxFit.scaleDown, child: number) : number,
+      Text(
+        '${_dealer ? 'RS오토메이션 담당자에게' : 'IT팀에'} 이 번호를 알려 주세요.\n담당자가 연결하면 뜨는 창에서 [수락]을 누르세요.',
         textAlign: TextAlign.center,
         style: _guide,
       ),
@@ -314,7 +328,7 @@ class RsaclCard extends StatelessWidget {
         textAlign: TextAlign.center,
         style: _guide,
       ),
-      Text('접수 번호 ${_str('number')}',
+      Text('$_numberLabel $_number',
           style: const TextStyle(fontSize: 13, color: _ink600)),
     ]);
   }
@@ -322,7 +336,7 @@ class RsaclCard extends StatelessWidget {
   // Before acl answers: the Main layout's label with "번호를 받는 중…" in the number's place.
   Widget _waiting() {
     return _center([
-      const Text('접수 번호', style: TextStyle(fontSize: 14, color: _ink600)),
+      Text(_numberLabel, style: const TextStyle(fontSize: 14, color: _ink600)),
       const Text('번호를 받는 중…',
           style: TextStyle(fontSize: 20, color: _ink600)),
     ]);

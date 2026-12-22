@@ -214,6 +214,10 @@ jobs:
         working-directory: flutter
         run: flutter pub get --enforce-lockfile
 
+      - name: Run the rsacl window test
+        working-directory: flutter
+        run: flutter test --no-pub test/rsacl_card_test.dart
+
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9 # v1
         with:
@@ -301,7 +305,7 @@ jobs:
           }
 
       - name: Run the rsacl tests
-        # rsacl: built-in settings, PC key, acl request/withdraw against a stub. Own process, because
+        # rsacl: both editions' settings, PC key, acl request/withdraw against a stub. Own process, because
         # apply_settings fills the global override maps the other tests read.
         if: ${{ matrix.job.arch == 'x86_64' }}
         shell: bash
@@ -417,4 +421,27 @@ jobs:
         with:
           name: rsacl-ra-unsigned
           path: ./SignOutput/rustdesk-${{ env.VERSION }}-${{ matrix.job.arch }}.exe
+          if-no-files-found: error
+
+      - name: Build the dealer edition's self-extracted executable (rsacl)
+        # The same files with the exe under src/rsacl.rs `DEALER_EXE`, which selects the edition and the
+        # extraction folder. Only the packer is built again, not the Rust crate.
+        shell: bash
+        run: |
+          cp -r ./rustdesk ./rustdesk-dealer
+          mv ./rustdesk-dealer/rustdesk.exe ./rustdesk-dealer/rsa-support.exe
+          pushd ./libs/portable
+          python3 ./generate.py -f ../../rustdesk-dealer/ -o . -e ../../rustdesk-dealer/rsa-support.exe
+          popd
+          mv ./target/release/rustdesk-portable-packer.exe ./SignOutput/rsa-support.exe
+          if cmp -s ./SignOutput/rsa-support.exe ./SignOutput/rustdesk-${{ env.VERSION }}-${{ matrix.job.arch }}.exe; then
+            echo "::error::the packer was not rebuilt for the dealer edition"
+            exit 1
+          fi
+
+      - name: Upload unsigned dealer exe (rsacl)
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: rsacl-dealer-unsigned
+          path: ./SignOutput/rsa-support.exe
           if-no-files-found: error
