@@ -601,7 +601,8 @@ fn terminate() -> ! {
 }
 
 /// `main_get_common` keys: `rsacl-mode` ("Y" in the employee's or dealer's run), `rsacl-title` (its window's
-/// title), `rsacl-state` (JSON for RsaclPage) and `rsacl-quit` (runs `end_support`, answers "ok" when done; the page then closes its window).
+/// title), `rsacl-state` (JSON for RsaclPage) and `rsacl-quit` (runs `end_support`, answers "ok" when done; the
+/// page then closes its window).
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub fn get_common(key: &str) -> Option<String> {
     match key {
@@ -888,11 +889,14 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn dealer_file_name_names_no_server() {
+        // The variable is set only while the settings lock is held: other tests read the API server through it.
+        let _settings = apply(Edition::Dealer);
         std::env::set_var(
             crate::common::PORTABLE_APPNAME_RUNTIME_ENV_KEY,
             "rsa-support-host=evil.example,key=abc,api=https://evil.example.exe",
         );
-        let _settings = apply(Edition::Dealer);
+        assert!(crate::platform::windows::get_license_from_exe_name().is_ok());
+        apply_settings_for(Edition::Dealer);
         assert!(crate::platform::windows::get_license_from_exe_name().is_err());
         assert_eq!(Config::get_rendezvous_server(), "rd.rsautomation.co.kr:21116");
     }
