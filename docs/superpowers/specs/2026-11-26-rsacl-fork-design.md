@@ -5,6 +5,9 @@ its plan `docs/superpowers/plans/2026-11-26-ra-one-exe.md` (Global Constraints, 
 `docs/superpowers/notes/2026-11-26-rustdesk-measure.md`. This file records only how the fork carries it out and the
 choices the brief left to the fork.
 
+Upstream base: RustDesk 1.5.5 (merged 2026-12-23; 1.5.3, master `a0c0963c4`, before). Newer upstream releases are merged
+with the next fork change (yoros, 2026-12-08).
+
 ## Where the code is
 
 - `src/rsacl.rs` and `src/rsacl/acl.rs` hold everything; upstream files get call sites only: `common.rs`
@@ -58,3 +61,30 @@ choices the brief left to the fork.
 
 - Kept as RustDesk draws it (helper name, 수락, 취소). "수락 및 권한 상승" is hidden: the employee is a standard
   user, so it would only raise a UAC prompt for an administrator's password that the helper cannot see.
+
+## Dealer edition (`rsa-support.exe`, 2026-12-23)
+
+Binding design: rs-acl `docs/superpowers/specs/2026-12-23-ra-dealer-edition-design.md`. What the fork chose:
+
+- **Selection.** CI packs the same build twice; in the dealer package `rustdesk.exe` is renamed `rsa-support.exe`
+  (`DEALER_EXE`), and `Edition::of_exe` reads the running exe's name. The packer takes the extraction folder from that
+  name too (`%LOCALAPPDATA%\rsa-support`), and every process the exe starts (connection manager, elevated helper) runs
+  under it. The downloaded file's own name plays no part. A build-time flag would compile the crate twice; a marker file
+  would still need a packer change for the folder.
+- **Own app name `RSA-Support`, as an upstream custom client has.** RustDesk names the config folder, the IPC pipe
+  and its process lookups after it. A Windows build refuses an IPC peer whose exe path differs
+  (`ipc/auth.rs`), so under the name `RustDesk` the dealer exe got no ID on a PC where the official RustDesk was
+  installed or open, which is where dealers come from.
+- **Own ID.** RustDesk derives the ID from the MAC address, so two hosts on one PC would register one ID with two keys;
+  the server keeps the last key and the other host, perhaps an installed official RustDesk with unattended access,
+  stops being reachable. The first start therefore picks a random 9-digit ID above the 29-bit derived range and keeps
+  it. A dealer's ID so differs from the one the official exe showed.
+- **No acl, no API server.** The dealer worker only reads the registration and the connected helpers; the end of
+  support withdraws nothing and no PC key is made. `register-device = N` makes `get_api_server` empty, so heartbeat,
+  sysinfo and audits are not posted; an empty `api-server` alone would make RustDesk derive
+  `http://rd.rsautomation.co.kr:21114`. The flag also travels in `RegisterPk`, where hbbs OSS 1.1.16 does not read it.
+- **File name.** `RUSTDESK_APPNAME`, from which RustDesk reads a server and key, is overwritten at start, and
+  `disable-installation = Y` keeps a name ending in `install.exe` from installing.
+- **Card.** Ready while the ID is registered; error after 20 s without registration, counted from the start or from the
+  last time it was registered; back to ready by itself. A connected helper outranks both.
+- **Own** window title (`rsacl-title`) and instance mutex (`Local\rsacl-ra-dealer-window`).
