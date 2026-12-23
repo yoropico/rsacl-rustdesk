@@ -21,6 +21,8 @@ with the next fork change (yoros, 2026-12-08).
 - Applied in every process of the exe (main window, connection manager, installed service), as override,
   built-in and hard settings: the server, key and every option of the plan's Global Constraints, plus
   `direct-server = N`, `disable-tcp-listen = Y` and `hide-elevate-button-in-accept-window = Y`.
+- Both editions, since 2026-12-23 (yoros' card for the employee edition): `access-mode = custom` is an override, and
+  the file name RustDesk would read a server from (`RUSTDESK_APPNAME`) is replaced at start.
 - `api-server = https://acl.rsautomation.co.kr/rd` (override): the controlled side posts its connection audits
   (`<api>/api/audit/conn`: `action: "new"` with the helper's IP, then a record without `action` carrying
   `peer: [helper RustDesk ID, helper name]` and `type` once the helper is accepted, then `action: "close"`, all
@@ -83,8 +85,8 @@ Binding design: rs-acl `docs/superpowers/specs/2026-12-23-ra-dealer-edition-desi
   support withdraws nothing and no PC key is made. `register-device = N` makes `get_api_server` empty, so heartbeat,
   sysinfo and audits are not posted; an empty `api-server` alone would make RustDesk derive
   `http://rd.rsautomation.co.kr:21114`. The flag also travels in `RegisterPk`, where hbbs OSS 1.1.16 does not read it.
-- **File name.** `RUSTDESK_APPNAME`, from which RustDesk reads a server and key, is overwritten at start, and
-  `disable-installation = Y` keeps a name ending in `install.exe` from installing.
+- **File name.** Besides the rule for both editions under Settings, `disable-installation = Y` keeps a name ending in
+  `install.exe` from installing.
 - **Card.** Ready while the ID is registered; error after 20 s without registration, counted from the start or from the
   last time it was registered; back to ready by itself. A connected helper outranks both.
 - **Own** window title (`rsacl-title`) and instance mutex (`Local\rsacl-ra-dealer-window`).
